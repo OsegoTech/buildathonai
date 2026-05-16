@@ -133,7 +133,9 @@ export function TourPage() {
             sessionId: sessionIdRef.current,
             message: text,
             photo,
-            defaultLocation: area,
+            // Intentionally not auto-sending detected area. The map badge
+            // shows where the user is for context, but the agent should
+            // ask where they want to explore unless they say so.
           }),
         })) {
           const evt = raw as IncomingEvent;
@@ -206,7 +208,7 @@ export function TourPage() {
         setSubmitting(false);
       }
     },
-    [submitting, area],
+    [submitting],
   );
 
   const suggestions = useMemo(

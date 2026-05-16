@@ -54,14 +54,6 @@ export function ChatComposer({
 
   return (
     <div className="border-t border-zinc-800 bg-zinc-950/80 backdrop-blur">
-      {area && !disabled && (
-        <div className="px-4 pt-2.5 pb-0 text-[11px] text-zinc-500">
-          The agent will use{" "}
-          <span className="text-sky-300">📍 {area}</span> as the default
-          location.
-        </div>
-      )}
-
       {suggestions.length > 0 && !disabled && !text && (
         <div className="flex flex-wrap gap-1.5 px-4 pt-3">
           {suggestions.map((s) => (

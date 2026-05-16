@@ -7,6 +7,7 @@ import {
   AdvancedMarker,
   InfoWindow,
   useMap,
+  useMapsLibrary,
 } from "@vis.gl/react-google-maps";
 import { decodePolyline, type LatLng } from "@/lib/polyline";
 
@@ -20,20 +21,27 @@ export type Stop = {
 type MapPanelProps = {
   stops?: Stop[];
   encodedPolyline?: string;
+  userLocation?: { lat: number; lng: number } | null;
+  onAreaResolved?: (area: string | null) => void;
 };
 
 const NAIROBI = { lat: -1.286, lng: 36.817 };
 
-export function MapPanel({ stops = [], encodedPolyline }: MapPanelProps) {
+export function MapPanel({
+  stops = [],
+  encodedPolyline,
+  userLocation,
+  onAreaResolved,
+}: MapPanelProps) {
   const apiKey = process.env.NEXT_PUBLIC_MAPS_API_KEY;
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   const center = useMemo(() => {
-    if (stops.length === 0) return NAIROBI;
+    if (stops.length === 0) return userLocation ?? NAIROBI;
     const lat = stops.reduce((s, x) => s + x.lat, 0) / stops.length;
     const lng = stops.reduce((s, x) => s + x.lng, 0) / stops.length;
     return { lat, lng };
-  }, [stops]);
+  }, [stops, userLocation]);
 
   const path = useMemo<LatLng[]>(
     () => (encodedPolyline ? decodePolyline(encodedPolyline) : []),
@@ -74,12 +82,24 @@ export function MapPanel({ stops = [], encodedPolyline }: MapPanelProps) {
     <APIProvider apiKey={apiKey}>
       <Map
         defaultCenter={center}
-        defaultZoom={13}
+        defaultZoom={userLocation ? 14 : 13}
         mapId="food-tour-agent-map"
         gestureHandling="greedy"
         colorScheme="DARK"
         style={{ width: "100%", height: "100%" }}
       >
+        {userLocation && (
+          <>
+            <AdvancedMarker position={userLocation} zIndex={500}>
+              <UserLocationDot />
+            </AdvancedMarker>
+            <ReverseGeocoder
+              coords={userLocation}
+              onResolved={onAreaResolved ?? (() => {})}
+            />
+          </>
+        )}
+
         {stops.map((s, i) => (
           <AdvancedMarker
             key={`${i}-${s.lat}-${s.lng}`}
@@ -115,6 +135,81 @@ export function MapPanel({ stops = [], encodedPolyline }: MapPanelProps) {
       </Map>
     </APIProvider>
   );
+}
+
+function UserLocationDot() {
+  return (
+    <div className="relative flex items-center justify-center">
+      <div className="absolute w-7 h-7 rounded-full bg-sky-500/30 animate-ping" />
+      <div className="relative w-4 h-4 rounded-full bg-sky-500 border-2 border-white shadow-md" />
+    </div>
+  );
+}
+
+function ReverseGeocoder({
+  coords,
+  onResolved,
+}: {
+  coords: { lat: number; lng: number };
+  onResolved: (area: string | null) => void;
+}) {
+  const geocodingLib = useMapsLibrary("geocoding");
+
+  useEffect(() => {
+    if (!geocodingLib) return;
+    const geocoder = new geocodingLib.Geocoder();
+    let cancelled = false;
+    geocoder
+      .geocode({ location: coords })
+      .then((res) => {
+        if (cancelled) return;
+        const results = res.results || [];
+        const area = pickAreaName(results);
+        onResolved(area);
+      })
+      .catch(() => {
+        if (!cancelled) onResolved(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [geocodingLib, coords.lat, coords.lng, onResolved]);
+
+  return null;
+}
+
+function pickAreaName(
+  results: google.maps.GeocoderResult[],
+): string | null {
+  // Prefer sublocality (neighborhood), then locality (city), then admin area.
+  const preferredTypes = [
+    "sublocality_level_1",
+    "sublocality",
+    "neighborhood",
+    "locality",
+    "administrative_area_level_2",
+    "administrative_area_level_1",
+  ];
+  for (const type of preferredTypes) {
+    for (const r of results) {
+      if (r.types.includes(type)) {
+        // Build a short "Neighborhood, City" if both available
+        const components = r.address_components || [];
+        const neighborhood = components.find((c) =>
+          c.types.some((t) => preferredTypes.slice(0, 3).includes(t)),
+        )?.long_name;
+        const locality = components.find((c) =>
+          c.types.includes("locality"),
+        )?.long_name;
+        if (neighborhood && locality && neighborhood !== locality) {
+          return `${neighborhood}, ${locality}`;
+        }
+        return r.formatted_address.split(",").slice(0, 2).join(",").trim();
+      }
+    }
+  }
+  if (results[0]) return results[0].formatted_address;
+  return null;
 }
 
 function NumberedPin({ n }: { n: number }) {

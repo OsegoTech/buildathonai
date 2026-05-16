@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google.adk.runners import InMemorySessionService, Runner
 from google.genai import types as genai_types
@@ -125,6 +125,78 @@ async def tour(req: TourRequest) -> EventSourceResponse:
             runner=runner,
             session_id=session.id,
             user_id="demo",
+            new_message=content,
+            maps_api_key=require_env("GOOGLE_MAPS_API_KEY"),
+        )
+    )
+
+
+async def _get_or_create_session(session_id: str, user_id: str) -> Any:
+    """Reuse an existing ADK session by id, or create one with that id."""
+    session_service = _runtime["session_service"]
+    try:
+        existing = await session_service.get_session(
+            app_name="food_tour", user_id=user_id, session_id=session_id
+        )
+        if existing is not None:
+            return existing
+    except Exception:
+        pass
+    return await session_service.create_session(
+        app_name="food_tour", user_id=user_id, session_id=session_id
+    )
+
+
+@app.post("/api/chat")
+async def chat(
+    session_id: str = Form(...),
+    message: str = Form(""),
+    photo: UploadFile | None = File(None),
+    default_location: str | None = Form(None),
+) -> EventSourceResponse:
+    """Multi-turn chat. Reuses the ADK session keyed by session_id so the
+    agent remembers prior turns. Accepts an optional photo as multimodal input
+    and an optional default_location string (e.g. a reverse-geocoded area name)
+    used as the default location for tours when the user doesn't specify one.
+    """
+    runner = await _get_runner()
+    user_id = "demo"
+    session = await _get_or_create_session(session_id=session_id, user_id=user_id)
+
+    parts: list[Any] = []
+    if photo is not None and (photo.filename or photo.size):
+        if not photo.content_type or not photo.content_type.startswith("image/"):
+            raise HTTPException(
+                status_code=400, detail="Attached file must be an image."
+            )
+        data = await photo.read()
+        if data:
+            parts.append(
+                genai_types.Part.from_bytes(
+                    data=data, mime_type=photo.content_type
+                )
+            )
+
+    text = (message or "").strip()
+    loc = (default_location or "").strip()
+    if loc:
+        # Prepend a brief context line. The agent's instruction tells it to
+        # use this as the default location only when the user hasn't given one.
+        text = f"(Context: the user is currently near {loc}.)\n\n{text}".rstrip()
+    if text:
+        parts.append(genai_types.Part.from_text(text=text))
+
+    if not parts:
+        raise HTTPException(
+            status_code=400, detail="Provide a message and/or a photo."
+        )
+
+    content = genai_types.Content(role="user", parts=parts)
+    return EventSourceResponse(
+        stream_agent_run(
+            runner=runner,
+            session_id=session.id,
+            user_id=user_id,
             new_message=content,
             maps_api_key=require_env("GOOGLE_MAPS_API_KEY"),
         )

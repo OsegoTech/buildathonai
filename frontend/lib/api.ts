@@ -24,3 +24,23 @@ export type TourRequest = {
 };
 
 export const API_BASE_URL = API_BASE;
+
+export type ChatMessageRequest = {
+  sessionId: string;
+  message: string;
+  photo?: File;
+  defaultLocation?: string | null;
+};
+
+export function buildChatFormData(req: ChatMessageRequest): FormData {
+  const fd = new FormData();
+  fd.append("session_id", req.sessionId);
+  fd.append("message", req.message);
+  if (req.photo) {
+    fd.append("photo", req.photo);
+  }
+  if (req.defaultLocation && req.defaultLocation.trim()) {
+    fd.append("default_location", req.defaultLocation.trim());
+  }
+  return fd;
+}
